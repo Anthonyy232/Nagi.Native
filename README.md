@@ -1,7 +1,7 @@
 # Nagi.Native
 
 Windows libmpv builds for [Nagi](https://github.com/Anthonyy232/Nagi). Each
-architecture has one self-contained DLL, the mpv license and third-party
+[runtime identifier](https://learn.microsoft.com/dotnet/core/rid-catalog) has one self-contained DLL, the mpv license and third-party
 notices. Nagi owns its C# bindings. The Windows packages use WASAPI and
 Schannel, keep FFmpeg's assembly optimizations, and omit video decoders,
 graphics backends and scripting.
@@ -23,13 +23,13 @@ the pinned Python build tools require internet access.
 
 ```sh
 sudo apt-get install build-essential curl nasm patch pkg-config python3-venv xz-utils
-bash build.sh x64
-bash build.sh ARM64
+bash build.sh win-x64
+bash build.sh win-arm64
 ```
 
 Each run creates a fresh temporary build tree, then writes the DLL and
-notices under `bin/<platform>` and a flat `bin/libmpv-<platform>.zip`.
-The x64 job also bundles the common source archives, toolchain, patch and
+notices under `bin/<rid>` and a flat `bin/libmpv-<rid>.zip`.
+The win-x64 job also bundles the common source archives, toolchain, patch and
 build recipe in `bin/sources.tar`.
 
 ## Verify and release
@@ -38,10 +38,10 @@ CI builds both targets and runs the following check with matching Windows
 Python on x64 and ARM64. It decodes a generated tone with null output,
 checks the client API and WASAPI registration, and measures loudness and
 peak after applying an equalizer and gain. Test actual device output,
-streaming and transitions with Nagi's "benchmarks/Nagi.Audio.Benchmarks" suite.
+streaming and transitions with Nagi's `benchmarks/Nagi.Audio.Benchmarks` suite.
 
 ```powershell
-python test.py bin/x64/libmpv-2.dll
+python test.py bin/win-x64/libmpv-2.dll
 ```
 
 Only successful main builds receive GitHub artifact attestations. From a

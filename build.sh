@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-platform=${1:-x64}
-case $platform in
-    x64) arch=x86_64 ;;
-    ARM64) arch=aarch64 ;;
-    *) echo "Usage: $0 [x64|ARM64]" >&2; exit 2 ;;
+rid=${1:-win-x64}
+case $rid in
+    win-x64) arch=x86_64 ;;
+    win-arm64) arch=aarch64 ;;
+    *) echo "Usage: $0 [win-x64|win-arm64]" >&2; exit 2 ;;
 esac
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -124,16 +124,16 @@ meson setup mpv ../mpv --cross-file=cross.ini --prefix=/usr --prefer-static \
 DESTDIR="$prefix" ninja -C mpv -j8 install
 dll=$prefix/usr/bin/libmpv-2.dll
 llvm-objdump -p "$dll" | grep 'DLL Name'
-output=$script_dir/bin/$platform
+output=$script_dir/bin/$rid
 mkdir -p "$output"
 cp "$dll" "$root/mpv/LICENSE.LGPL" "$output/"
 bash "$script_dir/notices.sh" "$root" > "$output/NOTICE.txt"
 (
     cd "$output"
     touch -d "@$SOURCE_DATE_EPOCH" libmpv-2.dll NOTICE.txt LICENSE.LGPL
-    python3 -m zipfile -c "../libmpv-$platform.zip" libmpv-2.dll LICENSE.LGPL NOTICE.txt
+    python3 -m zipfile -c "../libmpv-$rid.zip" libmpv-2.dll LICENSE.LGPL NOTICE.txt
 )
-if [[ $platform == x64 ]]; then
+if [[ $rid == win-x64 ]]; then
     cp "$script_dir"/{build.sh,notices.sh,libplacebo.patch,requirements.txt,LICENSE,README.md} "$sources/"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
         -cf "$script_dir/bin/sources.tar" -C "$root" sources
