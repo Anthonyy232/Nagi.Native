@@ -81,38 +81,59 @@ python test.py bin/libmpv-win-x64.zip --rid win-x64
 python test.py bin/win-x64/libmpv-2.dll --output wasapi
 ```
 
-The test checks the client API, audio output registration and codecs, then
-decodes and analyzes a generated tone through null output. Use Nagi's
-`benchmarks/Nagi.Audio.Benchmarks` for device output, streaming and transitions.
+The smoke test checks the client API, audio output registration, protocols,
+codecs and loudness of a generated WAV. For full coverage, install FFmpeg with
+the MP3, Vorbis and Opus encoders and generate the reference tones.
+
+```powershell
+python fixtures.py tones
+python test.py bin/libmpv-win-x64.zip --rid win-x64 --fixtures tones --baseline previous/libmpv-win-x64.zip
+```
+
+CI verifies the published baseline's attestation, then tests both packages on
+the same Windows runner. The tests decode FLAC, MP3, AAC, Opus, Vorbis and ALAC,
+seek to 15 seconds in a FLAC file and stream Opus over loopback HTTP. They use
+null output. Nagi's audio benchmarks cover device output and transitions.
+
+The job summary compares DLL size, median player initialization time and
+30-second FLAC playback speed over five runs, including filtering and loudness
+analysis. Timing changes are advisory because shared runners vary in speed.
 
 ## Updates and releases
 
-Every Tuesday, [Build libmpv](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/build.yml)
-checks the latest stable mpv release. Run it on `main` with **update** selected
-to check on demand. A new [mpv pin](mpv.lock) builds on its own branch.
-After both Windows targets pass, the updater opens and merges a pin-only
-pull request. It rebuilds and tests the merged commit, attests the artifacts
-and publishes revision 1. Ordinary pushes and pull requests never publish.
+[Update native dependencies](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/updates.yml)
+checks two batches each week. Run it on `main` with the desired track to check
+on demand. The first scan of each month includes the monthly dependencies.
 
-If the candidate fails, fix the recipe and rerun the update on `main`.
-If publication fails after the merge, the next check verifies the upstream
-archive against the committed digest before rebuilding. An existing tag or
-draft stops publication for inspection. Never replace published tags or assets.
+| Track | Weekly | Monthly |
+| --- | --- | --- |
+| Routine, Tuesday | Stable mpv releases and patch updates to FFmpeg, libass, FreeType, HarfBuzz and FriBidi | Python build tool patches |
+| Review, Thursday | Larger library upgrades and all libplacebo upgrades | LLVM-MinGW and larger Python build tool upgrades |
 
-For another revision of the same mpv version, check out the tested commit on
-`main`. Run `bash release.sh RUN_ID VERSION` with the ID of its attested build
-and an authenticated GitHub CLI. Use a tag such as
-`v0.42.0-2`. The script verifies the attestations and prepares a draft for review.
+Routine updates merge only after both Windows targets pass on the proposed
+commit. Review batches require a maintainer to merge. An open batch pauses
+further proposals on that track. Check [notices](notices.sh) and the
+[libplacebo patch](patches/libplacebo.patch) before merging. The updater
+takes fast_float and Vulkan-Headers from the selected libplacebo revision.
 
-### Maintaining dependencies
+[Build libmpv](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/build.yml)
+checks for merged changes to `mpv.lock`, `dependencies.lock` and `requirements.txt`
+daily at 17:41 UTC. A new mpv version starts at revision 1. Other pin changes
+share the next revision, for example `v0.42.0-2`. Automatic publication runs
+at most once per UTC day. Pushes and pull requests alone never publish.
 
-[dependencies.lock](dependencies.lock) pins each toolchain and library archive
-by scope, extraction directory, SHA-256 and URL. To update FFmpeg or another
-dependency, verify the upstream revision and digest, update its entry, check
-[notices](notices.sh) and test both targets. The [libplacebo patch](patches/libplacebo.patch)
-uses upstream floating-point conversion fallbacks to avoid a C++ exception runtime.
-Dependabot handles GitHub Actions separately. Only grouped minor and patch updates
-are eligible for automatic merge after checks.
+The release job rebuilds and tests the current main commit, verifies the
+attestations and publishes the packages. To retry, run **Build libmpv** on
+`main` with **release** selected. An existing tag or draft stops publication
+for inspection. Never replace a published tag or asset.
+
+For a manual revision, check out the tested commit on `main` and run
+`bash release.sh RUN_ID VERSION` with the ID of its attested build and an
+authenticated GitHub CLI. This prepares a draft for review.
+
+[dependencies.lock](dependencies.lock) records scope, extraction directory,
+SHA-256 and URL. Dependabot handles GitHub Actions separately. Only grouped
+minor and patch updates are eligible for automatic merge after checks.
 
 In a Nagi checkout with the [libmpv updater](https://github.com/Anthonyy232/Nagi/blob/90f9f2cae08b06d8a22fd34e569956f293483d2b/.github/update-libmpv.py),
 run `python .github/update-libmpv.py --verify-current` to verify the pinned packages.

@@ -1,21 +1,24 @@
 import argparse
 import ctypes as c
+import functools
 import hashlib
 import json
 import math
-import struct
+import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-import wave
 import zipfile
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from fixtures import FORMATS, write_tone
 from targets import TARGETS
 
 STRING, FLAG = 1, 3
-SHUTDOWN, LOG_MESSAGE, END_FILE, PROPERTY_CHANGE = 1, 2, 7, 22
+SHUTDOWN, LOG_MESSAGE, END_FILE, FILE_LOADED, SEEK, PLAYBACK_RESTART, PROPERTY_CHANGE = 1, 2, 7, 8, 20, 21, 22
 
 
 class Event(c.Structure):
@@ -39,14 +42,7 @@ class Node(c.Structure):
     _fields_ = [("value", c.c_void_p), ("format", c.c_int)]
 
 
-def write_tone(path):
-    samples = [round(8192 * math.sin(2 * math.pi * n / 48)) for n in range(48)]
-    with wave.open(str(path), "wb") as wav:
-        wav.setparams((2, 2, 48000, 0, "NONE", ""))
-        wav.writeframes(b"".join(struct.pack("<hh", s, s) for s in samples) * 1000)
-
-
-def test(library, path, output, version):
+def test(library, path, output, version, *, codec=None, seek=False, benchmark=False):
     mpv = c.CDLL(str(library.resolve()))
     ptr, text, status = c.c_void_p, c.c_char_p, c.c_int
 
@@ -88,6 +84,12 @@ def test(library, path, output, version):
         finally:
             free(value)
 
+    def run(*args):
+        result = Node()
+        command(handle, (text * (len(args) + 1))(*(arg.encode() for arg in args), None), c.byref(result))
+        free_node(c.byref(result))
+
+    started = time.perf_counter()
     handle = create()
     if not handle:
         raise RuntimeError("mpv_create failed")
@@ -108,8 +110,11 @@ def test(library, path, output, version):
             "af": filters,
         }.items():
             set_property(handle, name.encode(), value.encode())
+        if seek:
+            set_property(handle, b"pause", b"yes")
         request_logs(handle, b"error")
         initialize(handle)
+        init_ms = (time.perf_counter() - started) * 1000
         if output and output not in read("option-info/ao/choices").split(","):
             raise RuntimeError(f"Missing {output} output")
         if version and read("mpv-version") != f"mpv {version}":
@@ -135,9 +140,9 @@ def test(library, path, output, version):
             raise RuntimeError(f"Missing decoders: {missing}")
 
         observe(handle, 1, b"eof-reached", FLAG)
-        result = Node()
-        command(handle, (text * 3)(b"loadfile", str(path).encode(), None), c.byref(result))
-        free_node(c.byref(result))
+        started = time.perf_counter()
+        run("loadfile", str(path))
+        sought = False
         wake(handle)
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -147,6 +152,15 @@ def test(library, path, output, version):
                 raise RuntimeError(f"{message.prefix.decode()}: {message.text.decode().strip()}")
             if event.id in (SHUTDOWN, END_FILE):
                 raise RuntimeError(f"Unexpected mpv event {event.id} during analysis")
+            if seek and event.id == FILE_LOADED:
+                run("seek", "15", "absolute+exact")
+            if seek and event.id == SEEK:
+                sought = True
+            if sought and event.id == PLAYBACK_RESTART:
+                if abs(float(read("time-pos")) - 15) > 0.1:
+                    raise RuntimeError("Incorrect playback position after seeking")
+                set_property(handle, b"pause", b"no")
+                sought = False
             if event.id == PROPERTY_CHANGE:
                 change = Property.from_address(event.data)
                 if change.format == FLAG and c.c_int.from_address(change.data).value:
@@ -154,17 +168,54 @@ def test(library, path, output, version):
         else:
             raise TimeoutError("No EOF notification after 15 seconds")
 
+        elapsed = time.perf_counter() - started
+        if codec and read("current-tracks/audio/codec") != codec:
+            raise RuntimeError(f"Expected {codec} in {path}")
         metadata = "af-metadata/measure/by-key/"
         loudness = float(read(metadata + "lavfi.r128.I"))
         peak = float(read(metadata + "lavfi.astats.Overall.Peak_level"))
-        print(f"{read('mpv-version')} measured {loudness} LUFS and {peak} dBFS")
-        if not (-18.3 < loudness < -17.8 and abs(peak - (20 * math.log10(0.25) - 6)) < 0.01):
-            raise RuntimeError("Incorrect loudness or peak for quarter-scale 1 kHz stereo tone at -6 dB")
+        if not benchmark:
+            print(f"{Path(str(path)).name}: {loudness} LUFS and {peak} dBFS")
+        if codec is None:
+            if not (-18.3 < loudness < -17.8 and abs(peak - (20 * math.log10(0.25) - 6)) < 0.01):
+                raise RuntimeError("Incorrect loudness or peak for quarter-scale 1 kHz stereo tone at -6 dB")
+        elif not (-19 < loudness < -17):
+            raise RuntimeError(f"Incorrect loudness for {path}")
+        if benchmark:
+            duration = float(read("duration"))
+            if abs(duration - 30) > 0.1:
+                raise RuntimeError(f"Expected a 30 second FLAC benchmark, got {duration}")
+            return init_ms, duration / elapsed
     finally:
         destroy(handle)
 
 
-def test_package(path, rid, version):
+def exercise(library, output, version, fixtures, metrics):
+    with tempfile.TemporaryDirectory() as folder:
+        tone = Path(folder) / "reference.wav"
+        write_tone(tone)
+        test(library, tone, output, version)
+    if fixtures:
+        for codec, (name, _) in FORMATS.items():
+            test(library, fixtures / name, output, version, codec=codec, seek=codec == "flac")
+        opus = FORMATS["opus"][0]
+        handler = functools.partial(SimpleHTTPRequestHandler, directory=str(fixtures))
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                test(library, f"http://127.0.0.1:{server.server_port}/{opus}", output, version, codec="opus")
+            finally:
+                server.shutdown()
+                thread.join()
+        if metrics:
+            flac = fixtures / FORMATS["flac"][0]
+            samples = [test(library, flac, output, version, codec="flac", benchmark=True) for _ in range(5)]
+            init, decode = map(statistics.median, zip(*samples, strict=True))
+            metrics.write_text(json.dumps([library.stat().st_size, init, decode]))
+
+
+def test_package(path, rid, version, fixtures):
     platform, _ = TARGETS[rid]
     with tempfile.TemporaryDirectory() as folder:
         with zipfile.ZipFile(path) as archive:
@@ -181,7 +232,13 @@ def test_package(path, rid, version):
         command = [sys.executable, __file__, Path(folder) / platform.library, "--output", platform.output]
         if version:
             command.extend(["--version", version])
+        if fixtures:
+            command.extend(["--fixtures", fixtures])
+            metrics = Path(folder) / "metrics.json"
+            command.extend(["--metrics", metrics])
         subprocess.run(command, check=True)
+        if fixtures:
+            return json.loads(metrics.read_text())
 
 
 if __name__ == "__main__":
@@ -191,11 +248,22 @@ if __name__ == "__main__":
     mode.add_argument("--rid", choices=TARGETS, help="Verify a packaged ZIP for this runtime")
     mode.add_argument("--output", help="Expected audio backend when testing a library directly")
     parser.add_argument("--version")
+    parser.add_argument("--fixtures", type=Path)
+    parser.add_argument("--metrics", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--baseline", type=Path)
     args = parser.parse_args()
-    if args.rid:
-        test_package(args.path, args.rid, args.version)
+    if args.baseline:
+        if not args.rid or not args.fixtures:
+            parser.error("--baseline requires --rid and --fixtures")
+        baseline = test_package(args.baseline, args.rid, None, args.fixtures)
+        result = test_package(args.path, args.rid, args.version, args.fixtures)
+        print("\n| Metric | Published | Candidate | Change |\n|---|---:|---:|---:|")
+        for label, old, new in zip(
+            ("DLL bytes", "Initialization (ms)", "FLAC (x real time)"), baseline, result, strict=True
+        ):
+            fmt = ",d" if isinstance(old, int) else ",.3f"
+            print(f"| {label} | {old:{fmt}} | {new:{fmt}} | {new / old - 1:+.2%} |")
+    elif args.rid:
+        test_package(args.path, args.rid, args.version, args.fixtures)
     else:
-        with tempfile.TemporaryDirectory() as folder:
-            tone = Path(folder) / "reference.wav"
-            write_tone(tone)
-            test(args.path, tone, args.output, args.version)
+        exercise(args.path, args.output, args.version, args.fixtures, args.metrics)

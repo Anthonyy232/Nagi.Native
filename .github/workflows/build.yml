@@ -5,16 +5,19 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '21 8 * * 2'
+    - cron: '41 17 * * *'
   workflow_dispatch:
     inputs:
-      update:
-        description: Test and adopt the latest stable mpv
+      candidate:
+        description: Commit from the dependency updater
+        type: string
+      release:
+        description: Publish outstanding dependency changes on main
         type: boolean
         default: false
 
 concurrency:
-  group: native-${{ github.ref }}-${{ github.event_name }}
+  group: native-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || 'build' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -25,7 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      candidate: ${{ steps.update.outputs.candidate }}
+      tag: ${{ steps.update.outputs.tag }}
       mode: ${{ steps.update.outputs.mode }}
       targets: ${{ steps.targets.outputs.matrix }}
     steps:
@@ -37,23 +40,43 @@ jobs:
       - run: python3 -m unittest test_update
       - id: targets
         run: echo "matrix=$(python3 targets.py --matrix)" >> "$GITHUB_OUTPUT"
-      - name: Select the mpv revision
+      - name: Select the next release revision
         id: update
         env:
-          UPDATE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.update) }}
+          RELEASE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.release) }}
           GH_TOKEN: ${{ github.token }}
         run: |
           mode=build
-          if [[ $UPDATE == true ]]; then
-            published=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-            mode=$(python3 update.py --published "$published")
-            if [[ $mode == upgrade ]]; then echo "candidate=$(cat mpv.lock)" >> "$GITHUB_OUTPUT"; fi
+          if [[ $RELEASE == true ]]; then
+            mode=skip
+            latest=$(gh release view --json tagName,publishedAt)
+            published=$(jq -r .tagName <<<"$latest")
+            if [[ $(jq -r '.publishedAt[:10]' <<<"$latest") != "$(date -u +%F)" ]]; then
+              git fetch --depth=1 origin "refs/tags/$published:refs/tags/$published"
+              tag=$(python3 update.py --published "$published")
+              if [[ -n $tag ]]; then
+                mode=publish
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              fi
+            fi
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
+      - name: Encode reference tones
+        if: steps.update.outputs.mode != 'skip'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python3 fixtures.py tones
+      - if: steps.update.outputs.mode != 'skip'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tones
+          path: tones/
+          if-no-files-found: error
 
   build:
     needs: checks
-    if: needs.checks.outputs.mode == 'build' || needs.checks.outputs.mode == 'publish'
+    if: needs.checks.outputs.mode != 'skip'
     strategy:
       fail-fast: false
       matrix:
@@ -87,6 +110,9 @@ jobs:
 
   test:
     needs: [checks, build]
+    permissions:
+      contents: read
+      attestations: read
     strategy:
       fail-fast: false
       matrix:
@@ -104,11 +130,32 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: libmpv-${{ matrix.rid }}
-      - name: Decode audio and verify loudness
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tones
+          path: tones
+      - name: Verify the published baseline
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RID: ${{ matrix.rid }}
         run: |
+          archive="libmpv-$RID.zip"
+          tag=$(gh release view --json tagName --jq .tagName)
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          gh release download "$tag" --pattern "$archive" --dir baseline
+          gh attestation verify "baseline/$archive" --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main \
+            --source-digest "$commit" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --deny-self-hosted-runners
+          echo "### $RID compared with $tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: Decode, seek, stream and measure both libraries
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          archive="libmpv-$RID.zip"
           read -r version _ < mpv.lock
-          python test.py "libmpv-${{ matrix.rid }}.zip" --rid "${{ matrix.rid }}" --version "$version" | tee -a "$GITHUB_STEP_SUMMARY"
+          python test.py "$archive" --rid "$RID" --version "$version" --fixtures tones \
+            --baseline "baseline/$archive" | tee -a "$GITHUB_STEP_SUMMARY"
 
   verify:
     needs: [checks, build, test]
@@ -123,7 +170,7 @@ jobs:
           TEST: ${{ needs.test.result }}
         run: |
           [[ $CHECKS == success ]]
-          if [[ $MODE != skip && $MODE != upgrade ]]; then
+          if [[ $MODE != skip ]]; then
             [[ $BUILD == success && $TEST == success ]]
           fi
 
@@ -159,54 +206,27 @@ jobs:
           path: SHA256SUMS
           if-no-files-found: error
 
-  upgrade:
-    needs: checks
-    if: github.ref == 'refs/heads/main' && needs.checks.outputs.candidate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      actions: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Test the proposed pin on its own branch
-        env:
-          CANDIDATE: ${{ needs.checks.outputs.candidate }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          echo "$CANDIDATE" > mpv.lock
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "chore(deps): update mpv to ${CANDIDATE%% *}" -- mpv.lock
-          branch="automation/mpv-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          git push origin "HEAD:refs/heads/$branch"
-          gh workflow run build.yml --ref "$branch"
-
   merge:
     needs: verify
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.actor == 'github-actions[bot]' &&
-      startsWith(github.ref, 'refs/heads/automation/mpv-')
+      startsWith(github.ref, 'refs/heads/automation/native-routine-') && inputs.candidate == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
-      actions: write
     steps:
-      - name: Merge only the tested pin and start its release build
+      - name: Merge the tested routine batch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           change=$(gh api "repos/$GH_REPO/compare/main...$GITHUB_SHA")
-          jq -e '.status == "ahead" and .ahead_by == 1 and [.files[].filename] == ["mpv.lock"]' <<<"$change"
-          title=$(jq -r '.commits[0].commit.message' <<<"$change")
-          pr=$(gh pr create --base main --head "$GITHUB_REF_NAME" --title "$title" \
-            --body "Both Windows targets passed in $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID.")
-          gh pr merge "$pr" --squash --match-head-commit "$GITHUB_SHA"
-          gh workflow run build.yml --ref main -f update=true
+          jq -e '.status == "ahead" and .ahead_by == 1 and
+            ([.files[].filename] - ["mpv.lock","dependencies.lock","requirements.txt"] == [])' <<<"$change"
+          gh pr merge "$GITHUB_REF_NAME" --squash --match-head-commit "$GITHUB_SHA"
 
   publish:
     needs: [checks, attest]
@@ -221,12 +241,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify the attested artifacts and publish the new upstream version
+      - name: Verify the attested artifacts and publish the new revision
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.checks.outputs.tag }}
         run: |
-          read -r version _ < mpv.lock
           [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]]
-          bash release.sh "$GITHUB_RUN_ID" "$version-1"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$version-1" -f sha="$GITHUB_SHA"
-          gh release edit "$version-1" --draft=false --latest
+          bash release.sh "$GITHUB_RUN_ID" "$TAG"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          gh release edit "$TAG" --draft=false --latest

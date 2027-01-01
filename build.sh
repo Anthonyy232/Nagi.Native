@@ -57,7 +57,7 @@ mkdir -p "$output/$rid"
     python3 -m zipfile -c "$output/libmpv-$rid.zip" "${files[@]}"
 )
 if [[ $bundle_sources == true ]]; then
-    cp "$script_dir"/{build.sh,targets.py,test.py,dependencies.lock,mpv.lock,audio.conf,notices.sh,requirements.txt,LICENSE,README.md} "$sources/"
+    cp "$script_dir"/{build.sh,targets.py,test.py,fixtures.py,dependencies.lock,mpv.lock,audio.conf,notices.sh,requirements.txt,LICENSE,README.md} "$sources/"
     cp -R "$script_dir"/{platforms,patches} "$sources/"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
         -cf "$output/sources.tar" -C "$root" sources
