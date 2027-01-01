@@ -1,13 +1,23 @@
-# Nagi.Native
+# Working on Nagi.Native
 
-Keep the audio formats in `audio.conf` and target-specific compiler and
-output choices in the platform build recipe. Preserve the archive names
-and top-level library, license and notice files consumed by Nagi.
+Build audio-only libmpv packages for applications including [Nagi](https://github.com/Anthonyy232/Nagi).
+Nagi owns the C# bindings and application playback tests.
 
-Use conventional commit titles under 73 characters. Run `prek run --all-files`,
-`ruby .github/check-workflows.rb` and `python3 -m unittest test_update`.
-Run the native workflow for build changes. Check both Windows architectures.
+## Build and package
 
-Keep installer inputs pinned by digest. Run candidate code with read-only
-repository permissions. Only the stable mpv upgrade workflow publishes
-automatically after checks. Ask before publishing other releases.
+- Keep shared audio choices in `audio.conf`, platform-specific compiler options in `platforms/` and the supported runtime list in `targets.py`.
+- Preserve the ZIP names, flat layout, library names and notices used by Nagi. Check its updater and bindings before changing that contract.
+- Pin downloaded inputs by SHA-256. When changing a library or toolchain, check the upstream source, notices, patches and bundled sources together.
+
+## Verification
+
+- Run `prek run --all-files`, `ruby .github/check-workflows.rb` and `python3 -m unittest test_update`.
+- For build changes, verify both Windows architectures in CI. Check the client API, decoded audio and package sizes. Investigate unexpected growth or differing hashes from identical inputs.
+- Use lowercase conventional commit subjects of at most 72 characters.
+
+## Releases
+
+Keep candidate builds read-only. Only the stable mpv updater may merge a tested pin and publish its first revision automatically. Ask before publishing any other release.
+Never replace a published tag or asset. Follow the [release instructions](README.md#updates-and-releases) for a new revision.
+
+Lead release notes with what changed for consumers. Include any required upgrade steps, links to sources and the tested build. Keep technical setup in the README.
