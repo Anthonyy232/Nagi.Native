@@ -3,10 +3,15 @@ import ctypes as c
 import json
 import math
 import struct
+import subprocess
+import sys
 import tempfile
 import time
 import wave
+import zipfile
 from pathlib import Path
+
+from targets import TARGETS
 
 STRING, FLAG = 1, 3
 SHUTDOWN, LOG_MESSAGE, END_FILE, PROPERTY_CHANGE = 1, 2, 7, 22
@@ -158,13 +163,33 @@ def test(library, path, output, version):
         destroy(handle)
 
 
+def test_package(path, rid, version):
+    platform, _ = TARGETS[rid]
+    with tempfile.TemporaryDirectory() as folder:
+        with zipfile.ZipFile(path) as archive:
+            expected = [platform.library, "LICENSE.LGPL", "NOTICE.txt"]
+            if sorted(archive.namelist()) != sorted(expected):
+                raise ValueError(f"Unexpected contents of {path}")
+            archive.extractall(folder)
+        # Windows keeps a loaded DLL locked until the test process exits.
+        command = [sys.executable, __file__, Path(folder) / platform.library, "--output", platform.output]
+        if version:
+            command.extend(["--version", version])
+        subprocess.run(command, check=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("library", type=Path)
-    parser.add_argument("--output")
+    parser.add_argument("path", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rid", choices=TARGETS, help="Verify a packaged ZIP for this runtime")
+    mode.add_argument("--output", help="Expected audio backend when testing a library directly")
     parser.add_argument("--version")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as folder:
-        tone = Path(folder) / "reference.wav"
-        write_tone(tone)
-        test(args.library, tone, args.output, args.version)
+    if args.rid:
+        test_package(args.path, args.rid, args.version)
+    else:
+        with tempfile.TemporaryDirectory() as folder:
+            tone = Path(folder) / "reference.wav"
+            write_tone(tone)
+            test(args.path, tone, args.output, args.version)

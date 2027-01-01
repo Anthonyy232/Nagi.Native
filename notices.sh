@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$1"
 
+printf 'Nagi.Native builds %s from mpv and a subset of FFmpeg, with\n' "$2"
 cat <<'EOF'
-Nagi.Native builds libmpv-2.dll from mpv and a subset of FFmpeg, with
 libplacebo, FriBidi, libass, FreeType and HarfBuzz. This build disables
 GPL-only features in mpv and FFmpeg. The GNU Lesser General Public License
 version 2.1 or later applies to mpv, FFmpeg, FriBidi and libplacebo.
@@ -101,8 +101,3 @@ notice fast_float placebo/3rdparty/fast_float/LICENSE-MIT
 printf '\nCopyright 2015-2026 The Khronos Group Inc.\n'
 notice 'Vulkan headers' placebo/3rdparty/Vulkan-Headers/LICENSE.md \
     placebo/3rdparty/Vulkan-Headers/LICENSES/{Apache-2.0,MIT}.txt
-
-notice LLVM llvm/LICENSE.TXT
-sed -n '/UNICODE, INC. LICENSE AGREEMENT/,/written authorization of the copyright holder/p' \
-    llvm/generic-w64-mingw32/include/c++/v1/__format/width_estimation_table.h
-notice 'MinGW-w64 runtime' llvm/x86_64-w64-mingw32/share/mingw32/COPYING.{MinGW-w64-runtime,winpthreads}.txt

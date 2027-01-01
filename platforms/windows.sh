@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-arch=$1
+case $1 in
+x64) arch=x86_64 ;;
+arm64) arch=aarch64 ;;
+*) exit 2 ;;
+esac
+library=$2
 root=$PWD
-script_dir=$(cd "$(dirname "$0")" && pwd)
+export PATH="$root/llvm/bin:$PATH"
+script_dir=$(cd "$(dirname "$0")/.." && pwd)
 mapfile -t audio <"$script_dir/audio.conf"
 target=$arch-w64-mingw32
 mkdir -p "$arch"
@@ -63,6 +69,16 @@ meson setup mpv ../mpv --cross-file=cross.ini --prefix=/usr --prefer-static \
     --buildtype=minsize --strip --wrap-mode=nodownload -Db_ndebug=true -Dauto_features=disabled \
     -Dgpl=false -Dgl=disabled -Dlua=disabled -Dlibmpv=true -Dcplayer=false -Dwin32-threads=enabled -Dwasapi=enabled -Dbuild-date=false
 DESTDIR="$prefix" ninja -C mpv -j8 install
-dll=$prefix/usr/bin/libmpv-2.dll
+dll=$prefix/usr/bin/$library
 llvm-objdump -p "$dll" | grep 'DLL Name'
 cp "$dll" "$root/package/"
+
+cd "$root"
+{
+    printf '\nLLVM\n\n'
+    cat llvm/LICENSE.TXT
+    sed -n '/UNICODE, INC. LICENSE AGREEMENT/,/written authorization of the copyright holder/p' \
+        llvm/generic-w64-mingw32/include/c++/v1/__format/width_estimation_table.h
+    printf '\nMinGW-w64 runtime\n\n'
+    cat llvm/x86_64-w64-mingw32/share/mingw32/COPYING.{MinGW-w64-runtime,winpthreads}.txt
+} >>package/NOTICE.txt

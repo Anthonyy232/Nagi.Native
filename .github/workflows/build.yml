@@ -27,6 +27,7 @@ jobs:
     outputs:
       candidate: ${{ steps.update.outputs.candidate }}
       mode: ${{ steps.update.outputs.mode }}
+      targets: ${{ steps.targets.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,6 +35,8 @@ jobs:
       - run: ruby .github/check-workflows.rb
       - run: pipx run prek==0.6.2 run --all-files --show-diff-on-failure
       - run: python3 -m unittest test_update
+      - id: targets
+        run: echo "matrix=$(python3 targets.py --matrix)" >> "$GITHUB_OUTPUT"
       - name: Select the mpv revision
         id: update
         env:
@@ -54,9 +57,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rid: [win-x64, win-arm64]
+        include: ${{ fromJSON(needs.checks.outputs.targets) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      BUNDLE_SOURCES: ${{ strategy.job-index == 0 && github.ref == 'refs/heads/main' && !needs.checks.outputs.candidate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +81,7 @@ jobs:
           name: libmpv-${{ matrix.rid }}
           path: bin/libmpv-${{ matrix.rid }}.zip
           if-no-files-found: error
-      - if: matrix.rid == 'win-x64' && github.ref == 'refs/heads/main' && !needs.checks.outputs.candidate
+      - if: env.BUNDLE_SOURCES == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sources
@@ -89,11 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-2025
-            rid: win-x64
-          - runner: windows-11-arm
-            rid: win-arm64
+        include: ${{ fromJSON(needs.checks.outputs.targets) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -103,17 +104,18 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
-          architecture: ${{ matrix.rid == 'win-arm64' && 'arm64' || 'x64' }}
+          architecture: ${{ matrix.arch }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: libmpv-${{ matrix.rid }}
       - name: Decode audio and verify loudness
+        shell: bash
         env:
           CANDIDATE: ${{ needs.checks.outputs.candidate }}
         run: |
-          $pin = $env:CANDIDATE ? $env:CANDIDATE : (Get-Content mpv.lock -Raw)
-          Expand-Archive libmpv-${{ matrix.rid }}.zip -DestinationPath bin
-          python test.py bin/libmpv-2.dll --output wasapi --version ($pin.Split(" ")[0])
+          if [[ -n $CANDIDATE ]]; then echo "$CANDIDATE" > mpv.lock; fi
+          read -r version _ < mpv.lock
+          python test.py "libmpv-${{ matrix.rid }}.zip" --rid "${{ matrix.rid }}" --version "$version"
 
   attest:
     needs: [checks, test]
@@ -128,12 +130,16 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
-      - run: sha256sum libmpv-win-x64.zip libmpv-win-arm64.zip sources.tar > SHA256SUMS
+      - name: Checksum every tested package
+        env:
+          RIDS: ${{ join(fromJSON(needs.checks.outputs.targets).*.rid, ' ') }}
+        run: |
+          for rid in ${RIDS:?}; do sha256sum "libmpv-$rid.zip"; done > SHA256SUMS
+          sha256sum sources.tar >> SHA256SUMS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            libmpv-win-x64.zip
-            libmpv-win-arm64.zip
+            libmpv-*.zip
             sources.tar
             SHA256SUMS
           create-storage-record: false

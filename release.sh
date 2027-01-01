@@ -34,4 +34,4 @@ done
 sha256sum -c SHA256SUMS
 gh release create "$tag" libmpv-*.zip sources.tar SHA256SUMS \
     --draft --repo "$repo" --target "$commit" --title "Nagi.Native $tag" \
-    --notes "Audio-only libmpv for Nagi. Choose the archive for your runtime identifier. Each ZIP includes licenses and third-party notices. See sources.tar for matching sources including FFmpeg, toolchain, patches and build instructions. [Build recipe and upstream URLs](https://github.com/$repo/blob/$commit/build.sh). [Build and audio checks](https://github.com/$repo/actions/runs/$run)."
+    --notes "Audio-only libmpv. Choose the archive for your runtime identifier. Each ZIP includes licenses and third-party notices. See sources.tar for matching sources including FFmpeg, toolchain, patches and build instructions. [Build recipe](https://github.com/$repo/blob/$commit/build.sh) and [pinned dependencies](https://github.com/$repo/blob/$commit/dependencies.lock). [Build and audio checks](https://github.com/$repo/actions/runs/$run)."
