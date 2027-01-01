@@ -108,18 +108,18 @@ build() {
     shift
     meson setup "$name" "../$name" --cross-file=cross.ini --prefix="$prefix" \
         --libdir=lib --default-library=static --buildtype=minsize -Db_ndebug=true \
-        -Dauto_features=disabled --wrap-mode=nofallback "$@"
+        -Dauto_features=disabled --wrap-mode=nodownload "$@"
     ninja -C "$name" -j6 install
 }
 
 build bidi -Ddocs=false -Dbin=false -Dtests=false
-build ft
+build ft -Dzlib=none
 build hb -Dtests=disabled -Dutilities=disabled -Dfreetype=enabled
 build ass -Drequire-system-font-provider=false
 build placebo -Ddemos=false -Dcpp_eh=none -Dcpp_rtti=false
 
 meson setup mpv ../mpv --cross-file=cross.ini --prefix=/usr --prefer-static \
-    --buildtype=minsize --strip --wrap-mode=nofallback -Db_ndebug=true -Dauto_features=disabled \
+    --buildtype=minsize --strip --wrap-mode=nodownload -Db_ndebug=true -Dauto_features=disabled \
     -Dgpl=false -Dgl=disabled -Dlua=disabled -Dlibmpv=true -Dcplayer=false -Dwin32-threads=enabled -Dwasapi=enabled -Dbuild-date=false
 DESTDIR="$prefix" ninja -C mpv -j8 install
 dll=$prefix/usr/bin/libmpv-2.dll
