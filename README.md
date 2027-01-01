@@ -1,52 +1,46 @@
 # Nagi.Native
 
 [![Build libmpv](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/build.yml/badge.svg)](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/Anthonyy232/Nagi.Native)](https://github.com/Anthonyy232/Nagi.Native/releases/latest)
 
-Small, audio-only builds of libmpv for applications that embed a music player.
-Each [release](https://github.com/Anthonyy232/Nagi.Native/releases/latest)
-includes a library, licenses and notices per runtime identifier, plus the
-matching source archives, build scripts and checksums. Use your own libmpv
-bindings. [Nagi](https://github.com/Anthonyy232/Nagi) maintains its C# bindings
-in the app repository.
+Audio-only builds of [libmpv](https://github.com/mpv-player/mpv) for Windows music players, including [Nagi](https://github.com/Anthonyy232/Nagi).
 
-Download `libmpv-win-x64.zip` or `libmpv-win-arm64.zip` for the architecture
-of the host process. Both contain `libmpv-2.dll`, `LICENSE.LGPL` and
-`NOTICE.txt`. The [Windows build](platforms/windows.sh) uses LLVM-MinGW,
-WASAPI and Schannel. The shared [audio profile](audio.conf) selects
-demuxers, codecs, protocols and filters, including equalization and EBU R128
-loudness analysis.
+- Play local files and HTTP streams with WASAPI output and Schannel TLS.
+- Apply equalization and measure EBU R128 loudness with the [audio profile](audio.conf).
+- Download tested x64 and ARM64 libraries with matching sources, checksums and build attestations.
 
-[mpv.lock](mpv.lock) pins the official mpv tag and archive checksum.
-[dependencies.lock](dependencies.lock) pins the toolchain and other source
-archives by scope, extraction directory, SHA-256 and URL. The scope is
-`all` or a platform recipe name. mpv still uses libass, swscale and
-libplacebo. The [libplacebo patch](patches/libplacebo.patch)
-uses its existing floating-point conversion fallbacks to avoid linking a
-C++ exception runtime.
+## Getting started
 
-## Updates
+Choose the [release package](https://github.com/Anthonyy232/Nagi.Native/releases/latest) for your **application process**, even if the operating system uses a different architecture.
 
-Each Tuesday, CI checks the latest stable release from
-[mpv-player/mpv](https://github.com/mpv-player/mpv/releases). A newer tag and
-its SHA-256 must pass the build and audio tests on every supported target
-before CI commits the pin. CI rebuilds the exact main commit, repeats the
-tests, attests the packages and publishes revision 1. Regular pushes and pull
-requests never publish. Run **Build libmpv** with **update** checked to
-perform the same check on demand.
+| Process | Download |
+| --- | --- |
+| Windows x64 | [libmpv-win-x64.zip](https://github.com/Anthonyy232/Nagi.Native/releases/latest/download/libmpv-win-x64.zip) |
+| Windows ARM64 | [libmpv-win-arm64.zip](https://github.com/Anthonyy232/Nagi.Native/releases/latest/download/libmpv-win-arm64.zip) |
 
-If the candidate fails, fix the recipe and rerun the check. If publication
-fails after the pin advances, the next check verifies the upstream archive
-against the committed digest and repeats both builds and tests. An existing
-tag or draft stops publication for inspection. Never replace published tags
-or assets.
+Verify the download, then extract `libmpv-2.dll` beside the executable and keep
+`LICENSE.LGPL` and `NOTICE.txt` with the distribution. Supply your own bindings.
+The native tests require libmpv client API 2.6 or later within major version 2.
 
-For later revisions of the same mpv version, run `bash release.sh RUN_ID VERSION`
-from the tested commit with an authenticated GitHub CLI. Use a tag such as
-`v0.42.0-2`.
-The script verifies the attestations and prepares a draft for review.
+## Verification
 
-From a Nagi checkout, `python .github/update-libmpv.py` verifies and applies
-the latest published packages. Use `--verify-current` to check an existing pin.
+Download `SHA256SUMS` from the same release. In PowerShell, set the tag and package
+name to match your download. With the [GitHub CLI](https://cli.github.com/) signed in, run the following commands.
+
+```powershell
+$repo = 'Anthonyy232/Nagi.Native'
+$tag = 'v0.42.0-1'
+$file = 'libmpv-win-x64.zip'
+$commit = gh api "repos/$repo/commits/$tag" --jq .sha
+if ($LASTEXITCODE) { throw 'Could not resolve the release tag' }
+gh attestation verify $file -R $repo --source-ref refs/heads/main --source-digest $commit --signer-workflow "$repo/.github/workflows/build.yml" --deny-self-hosted-runners
+if ($LASTEXITCODE) { throw 'Package verification failed' }
+$hash = (Get-FileHash $file -Algorithm SHA256).Hash
+if ((Get-Content SHA256SUMS) -notcontains "$hash  $file") { throw 'Checksum mismatch' }
+```
+
+Repeat with `sources.tar` to verify the source bundle. It contains the recipes,
+patches and upstream archives used for that release.
 
 ## Build
 
@@ -90,6 +84,39 @@ python test.py bin/win-x64/libmpv-2.dll --output wasapi
 The test checks the client API, audio output registration and codecs, then
 decodes and analyzes a generated tone through null output. Use Nagi's
 `benchmarks/Nagi.Audio.Benchmarks` for device output, streaming and transitions.
+
+## Updates and releases
+
+Every Tuesday, [Build libmpv](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/build.yml)
+checks the latest stable mpv release. Run it on `main` with **update** selected
+to check on demand. A new [mpv pin](mpv.lock) builds on its own branch.
+After both Windows targets pass, the updater opens and merges a pin-only
+pull request. It rebuilds and tests the merged commit, attests the artifacts
+and publishes revision 1. Ordinary pushes and pull requests never publish.
+
+If the candidate fails, fix the recipe and rerun the update on `main`.
+If publication fails after the merge, the next check verifies the upstream
+archive against the committed digest before rebuilding. An existing tag or
+draft stops publication for inspection. Never replace published tags or assets.
+
+For another revision of the same mpv version, check out the tested commit on
+`main`. Run `bash release.sh RUN_ID VERSION` with the ID of its attested build
+and an authenticated GitHub CLI. Use a tag such as
+`v0.42.0-2`. The script verifies the attestations and prepares a draft for review.
+
+### Maintaining dependencies
+
+[dependencies.lock](dependencies.lock) pins each toolchain and library archive
+by scope, extraction directory, SHA-256 and URL. To update FFmpeg or another
+dependency, verify the upstream revision and digest, update its entry, check
+[notices](notices.sh) and test both targets. The [libplacebo patch](patches/libplacebo.patch)
+uses upstream floating-point conversion fallbacks to avoid a C++ exception runtime.
+Dependabot handles GitHub Actions separately. Only grouped minor and patch updates
+are eligible for automatic merge after checks.
+
+In a Nagi checkout with the [libmpv updater](https://github.com/Anthonyy232/Nagi/blob/90f9f2cae08b06d8a22fd34e569956f293483d2b/.github/update-libmpv.py),
+run `python .github/update-libmpv.py --verify-current` to verify the pinned packages.
+Omit `--verify-current` to apply a newer release.
 
 ## Licensing
 

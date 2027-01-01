@@ -1,5 +1,6 @@
 import argparse
 import ctypes as c
+import hashlib
 import json
 import math
 import struct
@@ -171,6 +172,11 @@ def test_package(path, rid, version):
             if sorted(archive.namelist()) != sorted(expected):
                 raise ValueError(f"Unexpected contents of {path}")
             archive.extractall(folder)
+        with path.open("rb") as package:
+            digest = hashlib.file_digest(package, "sha256").hexdigest()
+        size = (Path(folder) / platform.library).stat().st_size
+        print(f"{rid}: {size:,} library bytes, {path.stat().st_size:,} ZIP bytes. SHA-256: `{digest}`", flush=True)
+
         # Windows keeps a loaded DLL locked until the test process exits.
         command = [sys.executable, __file__, Path(folder) / platform.library, "--output", platform.output]
         if version:

@@ -32,6 +32,19 @@ for asset in "${assets[@]}"; do
     mv "$asset" .
 done
 sha256sum -c SHA256SUMS
+cat >notes.md <<EOF
+Audio-only libmpv [$version](https://github.com/mpv-player/mpv/releases/tag/$version) for Windows, revision ${tag##*-}.
+
+Choose the ZIP that matches the **host process**. Extract the DLL alongside your application and keep the included license and notices.
+
+| Package | Download size |
+| --- | ---: |
+$(for file in libmpv-*.zip; do printf '| %s | %s bytes |\n' "$file" "$(wc -c <"$file")"; done)
+
+[Verify the packages](https://github.com/$repo/blob/$commit/README.md#verification) using the attestations and SHA256SUMS.
+The sources.tar archive includes matching sources, patches and build instructions.
+
+[Windows audio tests](https://github.com/$repo/actions/runs/$run) / [Build recipe](https://github.com/$repo/blob/$commit/build.sh) / [Dependencies](https://github.com/$repo/blob/$commit/dependencies.lock)
+EOF
 gh release create "$tag" libmpv-*.zip sources.tar SHA256SUMS \
-    --draft --repo "$repo" --target "$commit" --title "Nagi.Native $tag" \
-    --notes "Audio-only libmpv. Choose the archive for your runtime identifier. Each ZIP includes licenses and third-party notices. See sources.tar for matching sources including FFmpeg, toolchain, patches and build instructions. [Build recipe](https://github.com/$repo/blob/$commit/build.sh) and [pinned dependencies](https://github.com/$repo/blob/$commit/dependencies.lock). [Build and audio checks](https://github.com/$repo/actions/runs/$run)."
+    --draft --repo "$repo" --target "$commit" --title "Nagi.Native $tag" --notes-file notes.md

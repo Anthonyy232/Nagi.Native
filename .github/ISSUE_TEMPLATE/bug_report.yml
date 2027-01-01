@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a build, package or libmpv playback problem
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For Nagi app issues, use [Nagi](https://github.com/Anthonyy232/Nagi/issues).
+        Report [security issues privately](https://github.com/Anthonyy232/Nagi.Native/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Release tag or commit
+      placeholder: v0.42.0-1
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Operating system and target architecture
+      placeholder: Windows 11, win-arm64
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the command or playback steps, what you expected and what happened. Remove private paths and tokens from logs.
+    validations:
+      required: true

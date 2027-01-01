@@ -30,6 +30,7 @@ mkdir -p ff
     make -j10 install
 )
 
+link_flags="-Wl,--gc-sections,--icf=all,--no-insert-timestamp,--build-id=none"
 cat >cross.ini <<EOF
 [binaries]
 c = '$target-clang'
@@ -46,8 +47,8 @@ endian = 'little'
 [built-in options]
 c_args = ['-Oz','-ffunction-sections','-fdata-sections','-flto=thin']
 cpp_args = ['-Oz','-ffunction-sections','-fdata-sections','-flto=thin']
-c_link_args = ['-static','-Wl,--gc-sections,--icf=all,--no-insert-timestamp','-flto=thin','-lc++']
-cpp_link_args = ['-static','-Wl,--gc-sections,--icf=all,--no-insert-timestamp','-flto=thin']
+c_link_args = ['-static','$link_flags','-flto=thin','-lc++']
+cpp_link_args = ['-static','$link_flags','-flto=thin']
 EOF
 
 build() {
