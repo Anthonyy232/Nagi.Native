@@ -27,11 +27,14 @@ requests never publish. Run **Build libmpv** with **update** checked to
 perform the same check on demand.
 
 If the candidate fails, fix the recipe and rerun the check. If publication
-fails after the pin advances, inspect any existing draft and use the
-**publish** input with the full tested main SHA for a fresh release build.
-Existing tags and assets must never be replaced. For later revisions of
-the same mpv version, run `bash release.sh RUN_ID VERSION` from the tested
-commit with an authenticated GitHub CLI. Use a tag such as `v0.42.0-2`.
+fails after the pin advances, the next check verifies the upstream archive
+against the committed digest and repeats both builds and tests. An existing
+tag or draft stops publication for inspection. Never replace published tags
+or assets.
+
+For later revisions of the same mpv version, run `bash release.sh RUN_ID VERSION`
+from the tested commit with an authenticated GitHub CLI. Use a tag such as
+`v0.42.0-2`.
 The script verifies the attestations and prepares a draft for review.
 
 From a Nagi checkout, `python .github/update-libmpv.py` verifies and applies

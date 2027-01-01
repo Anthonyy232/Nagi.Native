@@ -12,9 +12,6 @@ on:
         description: Test and adopt the latest stable mpv
         type: boolean
         default: false
-      publish:
-        description: Exact main commit to rebuild and publish after an upgrade
-        type: string
 
 concurrency:
   group: native-${{ github.ref }}-${{ github.event_name }}
@@ -29,7 +26,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       candidate: ${{ steps.update.outputs.candidate }}
-      build: ${{ steps.update.outputs.build }}
+      mode: ${{ steps.update.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,21 +38,19 @@ jobs:
         id: update
         env:
           UPDATE: ${{ github.event_name == 'schedule' || inputs.update }}
-          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ -n $PUBLISH ]]; then
-            [[ $GITHUB_SHA == "$PUBLISH" && $GITHUB_REF == refs/heads/main && $UPDATE != true ]]
-          fi
+          mode=build
           if [[ $UPDATE == true ]]; then
-            python3 update.py
-            if git diff --quiet -- mpv.lock; then exit 0; fi
-            echo "candidate=$(cat mpv.lock)" >> "$GITHUB_OUTPUT"
+            published=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            mode=$(python3 update.py --published "$published")
+            if [[ $mode == upgrade ]]; then echo "candidate=$(cat mpv.lock)" >> "$GITHUB_OUTPUT"; fi
           fi
-          echo 'build=true' >> "$GITHUB_OUTPUT"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
   build:
     needs: checks
-    if: needs.checks.outputs.build == 'true'
+    if: needs.checks.outputs.mode != 'skip'
     strategy:
       fail-fast: false
       matrix:
@@ -148,7 +143,6 @@ jobs:
           path: SHA256SUMS
           if-no-files-found: error
 
-
   upgrade:
     needs: [checks, test]
     if: github.ref == 'refs/heads/main' && needs.checks.outputs.candidate
@@ -169,11 +163,11 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m "chore(deps): update mpv to ${CANDIDATE%% *}" -- mpv.lock
           git push origin HEAD:main
-          gh workflow run build.yml --ref main -f publish="$(git rev-parse HEAD)"
+          gh workflow run build.yml --ref main -f update=true
 
   publish:
-    needs: attest
-    if: github.ref == 'refs/heads/main' && inputs.publish == github.sha
+    needs: [checks, attest]
+    if: github.ref == 'refs/heads/main' && needs.checks.outputs.mode == 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -189,5 +183,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           read -r version _ < mpv.lock
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]]
           bash release.sh "$GITHUB_RUN_ID" "$version-1"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$version-1" -f sha="$GITHUB_SHA"
           gh release edit "$version-1" --draft=false --latest

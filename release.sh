@@ -8,12 +8,19 @@ tag=${2:?Usage: release.sh RUN_ID VERSION}
     echo "Expected vX.Y.Z-N" >&2
     exit 2
 }
-read -r version _ <"$(dirname "$0")/mpv.lock"
+commit=$(git rev-parse HEAD)
+read -r version _ < <(git show "$commit:mpv.lock")
 [[ $tag == "$version"-* ]] || {
     echo "Expected $version revision" >&2
     exit 2
 }
-commit=$(git rev-parse HEAD)
+tags=$(git ls-remote --refs --tags "https://github.com/$repo.git" "refs/tags/$tag")
+releases=$(gh api --paginate "repos/$repo/releases" --jq '.[].tag_name')
+if [[ -n $tags ]] || grep -Fxq "$tag" <<<"$releases"; then
+    echo "Tag or release $tag already exists" >&2
+    exit 1
+fi
+
 directory=$(mktemp -d)
 trap 'rm -rf -- "${directory:?}"' EXIT
 cd "$directory"
