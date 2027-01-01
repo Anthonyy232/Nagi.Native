@@ -17,7 +17,7 @@ Nagi owns the C# bindings and application playback tests.
 
 ## Releases
 
-Keep candidate builds read-only. Only the stable mpv updater may merge a tested pin and publish its first revision automatically. Ask before publishing any other release.
+Keep candidate builds read-only. Only the routine updater may merge a tested batch automatically. Larger upgrades and patched dependencies need maintainer review. The daily workflow publishes merged dependency changes. Ask before publishing manually.
 Never replace a published tag or asset. Follow the [release instructions](README.md#updates-and-releases) for a new revision.
 
 Lead release notes with what changed for consumers. Include any required upgrade steps, links to sources and the tested build. Keep technical setup in the README.

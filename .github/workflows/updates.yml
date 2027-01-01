@@ -1,0 +1,61 @@
+name: Update native dependencies
+
+on:
+  schedule:
+    - cron: '21 8 * * 2'
+    - cron: '21 8 * * 4'
+  workflow_dispatch:
+    inputs:
+      track:
+        description: Update policy
+        type: choice
+        options: [routine, review]
+      monthly:
+        description: Include LLVM-MinGW and Python build tools
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency: native-updates
+
+jobs:
+  propose:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Propose a batch of verified pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ inputs.track || (github.event.schedule == '21 8 * * 4' && 'review' || 'routine') }}
+          MONTHLY: ${{ inputs.monthly }}
+        run: |
+          prefix="automation/native-$TRACK-"
+          open=$(gh pr list --base main --json headRefName --limit 100)
+          if jq -e --arg prefix "$prefix" 'any(.[]; .headRefName | startswith($prefix))' <<<"$open"; then
+            echo "A $TRACK update is already open." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          args=()
+          if [[ $TRACK == review ]]; then args+=(--review); fi
+          if [[ $MONTHLY == true || ($GITHUB_EVENT_NAME == schedule && $(date -u +%-d) -le 7) ]]; then
+            args+=(--monthly)
+          fi
+          notes="$RUNNER_TEMP/changes.md"
+          python3 update.py "${args[@]}" | tee "$notes"
+          if git diff --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          title="chore(deps): update native dependencies ($TRACK)"
+          git commit -m "$title" -- mpv.lock dependencies.lock requirements.txt
+          branch="$prefix$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "$title" --body-file "$notes"
+          gh workflow run build.yml --ref "$branch" -f candidate="$(git rev-parse HEAD)"

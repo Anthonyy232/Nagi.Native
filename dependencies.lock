@@ -1,5 +1,5 @@
 windows llvm 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
-all ffmpeg a533cd8e097f2c65e8ebf523ab567817a79ecc9399c5bc5405be0aaf5b79a1f1 https://github.com/FFmpeg/FFmpeg/archive/baa68e68b34e2de912eb7e94342cebd2545f05ed.tar.gz
+all ffmpeg 0ac7c9b9806b58eda00a528dcba316a2f33d291d949438900efa811d04b051bd https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.1.tar.gz
 all ass c287d180d93dc9c9021872574b618ac49027e84cc90e1289318b1ee68bb42251 https://github.com/libass/libass/archive/refs/tags/0.17.4.tar.gz
 all ft bc5c898e4756d373e0d991bab053036c5eb2aa7c0d5c67e8662ddc6da40c4103 https://github.com/freetype/freetype/archive/refs/tags/VER-2-13-3.tar.gz
 all hb 057d5754c3ac0c499bbf4d729d52acf134c7bb4ba8868ba22e84ae96bc272816 https://github.com/harfbuzz/harfbuzz/archive/refs/tags/11.2.1.tar.gz
