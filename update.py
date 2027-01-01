@@ -1,6 +1,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import urllib.request
 from pathlib import Path
@@ -14,7 +15,10 @@ def version(tag):
 
 def update(pin, published=None):
     current, checksum = pin.read_text().split()
-    with urllib.request.urlopen("https://api.github.com/repos/mpv-player/mpv/releases/latest", timeout=30) as response:
+    request = urllib.request.Request("https://api.github.com/repos/mpv-player/mpv/releases/latest")
+    if token := os.getenv("GH_TOKEN"):
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request, timeout=30) as response:
         release = json.load(response)
     tag = release["tag_name"]
     if release["draft"] or release["prerelease"] or version(tag) < version(current):

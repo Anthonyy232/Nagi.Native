@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,6 +27,20 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(
             self.pin.read_text(), "v0.10.0 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
         )
+
+    @patch.dict("os.environ", GH_TOKEN="workflow-token")
+    def test_authenticates_only_the_release_lookup(self):
+        def serve(request, timeout):
+            if isinstance(request, str):
+                request = urllib.request.Request(request)
+            if request.host == "api.github.com":
+                self.assertEqual(request.get_header("Authorization"), "Bearer workflow-token")
+                return io.StringIO('{"tag_name":"v0.10.0","draft":false,"prerelease":false}')
+            self.assertIsNone(request.get_header("Authorization"))
+            return io.BytesIO(b"abc")
+
+        with patch("urllib.request.urlopen", serve):
+            self.assertEqual(update(self.pin), "upgrade")
 
     def test_ignores_older_release(self):
         self.assertEqual(self.check("v0.8.0"), "skip")
