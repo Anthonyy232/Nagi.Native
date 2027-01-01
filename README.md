@@ -1,18 +1,41 @@
 # Nagi.Native
 
-Windows libmpv builds for [Nagi](https://github.com/Anthonyy232/Nagi). Each
-[runtime identifier](https://learn.microsoft.com/dotnet/core/rid-catalog) has one self-contained DLL, the mpv license and third-party
-notices. Nagi owns its C# bindings. The Windows packages use WASAPI and
-Schannel, keep FFmpeg's assembly optimizations, and omit video decoders,
-graphics backends and scripting.
+[![Build libmpv](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/build.yml/badge.svg)](https://github.com/Anthonyy232/Nagi.Native/actions/workflows/build.yml)
 
-The recipe pins [mpv 0.42.0](https://github.com/mpv-player/mpv/tree/v0.42.0)
-and [FFmpeg baa68e6](https://github.com/FFmpeg/FFmpeg/tree/baa68e68b34e2de912eb7e94342cebd2545f05ed).
-See [build.sh](build.sh) for source URLs, checksums and the precise subset
-of audio decoders, demuxers, protocols and filters. mpv still uses libass,
-swscale and libplacebo. The [libplacebo patch](libplacebo.patch) selects
-its existing floating-point conversion fallbacks to avoid linking a C++
-exception runtime.
+Audio-only libmpv builds for [Nagi](https://github.com/Anthonyy232/Nagi).
+Each [release](https://github.com/Anthonyy232/Nagi.Native/releases/latest)
+includes a library, licenses and notices per runtime identifier, plus the
+matching source archives, build scripts and checksums. Nagi owns its C# bindings.
+
+The current targets are `win-x64` and `win-arm64`. [windows.sh](windows.sh)
+configures LLVM-MinGW, WASAPI and Schannel. The shared
+[audio profile](audio.conf) selects demuxers, codecs, protocols and filters.
+[mpv.lock](mpv.lock) pins the official mpv tag and archive checksum.
+[build.sh](build.sh) pins FFmpeg and the remaining dependencies. mpv still
+uses libass, swscale and libplacebo. The [libplacebo patch](libplacebo.patch)
+uses its existing floating-point conversion fallbacks to avoid linking a
+C++ exception runtime.
+
+## Updates
+
+Each Tuesday, CI checks the latest stable release from
+[mpv-player/mpv](https://github.com/mpv-player/mpv/releases). A newer tag and
+its SHA-256 must pass both builds and both Windows audio tests before CI
+commits the pin. CI rebuilds the exact main commit, repeats the tests,
+attests the packages and publishes revision 1. Regular pushes and pull
+requests never publish. Run **Build libmpv** with **update** checked to
+perform the same check on demand.
+
+If the candidate fails, fix the recipe and rerun the check. If publication
+fails after the pin advances, inspect any existing draft and use the
+**publish** input with the full tested main SHA for a fresh release build.
+Existing tags and assets must never be replaced. For later revisions of
+the same mpv version, run `bash release.sh RUN_ID VERSION` from the tested
+commit with an authenticated GitHub CLI. Use a tag such as `v0.42.0-2`.
+The script verifies the attestations and prepares a draft for review.
+
+From a Nagi checkout, `python .github/update-libmpv.py` verifies and applies
+the latest published packages. Use `--verify-current` to check an existing pin.
 
 ## Build
 
@@ -29,27 +52,24 @@ bash build.sh win-arm64
 
 Each run creates a fresh temporary build tree, then writes the DLL and
 notices under `bin/<rid>` and a flat `bin/libmpv-<rid>.zip`.
-The win-x64 job also bundles the common source archives, toolchain, patch and
+The win-x64 job also bundles the source archives, toolchain, patch and
 build recipe in `bin/sources.tar`.
 
-## Verify and release
+## Checks
 
-CI builds both targets and runs the following check with matching Windows
-Python on x64 and ARM64. It decodes a generated tone with null output,
-checks the client API and WASAPI registration, and measures loudness and
-peak after applying an equalizer and gain. Test actual device output,
-streaming and transitions with Nagi's `benchmarks/Nagi.Audio.Benchmarks` suite.
+Run `prek run --all-files`, `ruby .github/check-workflows.rb` and
+`python3 -m unittest test_update`. Use `prek install` to enable the
+formatting and commit hooks. Keep commit subjects under 73 characters.
+
+On Windows, run the smoke test with a Python interpreter matching the target.
 
 ```powershell
-python test.py bin/win-x64/libmpv-2.dll
+python test.py bin/win-x64/libmpv-2.dll --output wasapi
 ```
 
-Only successful main builds receive GitHub artifact attestations. From a
-checkout of the tested commit, run `bash release.sh RUN_ID v0.42.0-1`
-with the GitHub CLI authenticated. Use a new revision for each release.
-The script verifies the artifacts and creates a draft. Inspect the draft
-before publishing, then pin both ZIP and extracted file hashes in Nagi.
-Never replace a published asset.
+The test checks the client API, audio output registration and codecs, then
+decodes and analyzes a generated tone through null output. Use Nagi's
+`benchmarks/Nagi.Audio.Benchmarks` for device output, streaming and transitions.
 
 ## Licensing
 

@@ -3,7 +3,13 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    cooldown:
+      default-days: 5
     groups:
-      actions:
-        patterns: ["*"]
+      minor-patch:
+        update-types: [minor, patch]
+      major:
+        update-types: [major]
+    commit-message:
+      prefix: chore(deps)

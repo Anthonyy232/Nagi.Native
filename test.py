@@ -1,8 +1,8 @@
+import argparse
 import ctypes as c
 import json
 import math
 import struct
-import sys
 import tempfile
 import time
 import wave
@@ -40,7 +40,7 @@ def write_tone(path):
         wav.writeframes(b"".join(struct.pack("<hh", s, s) for s in samples) * 1000)
 
 
-def test(library, path):
+def test(library, path, output, version):
     mpv = c.CDLL(str(library.resolve()))
     ptr, text, status = c.c_void_p, c.c_char_p, c.c_int
 
@@ -57,11 +57,9 @@ def test(library, path):
             function.errcheck = check
         return function
 
-    version = bind("client_api_version", c.c_ulong)()
-    if version >> 16 != 2 or (version & 0xFFFF) < 6:
-        raise RuntimeError(
-            f"Expected libmpv client API 2.6 or newer 2.x, got {version:#x}"
-        )
+    api_version = bind("client_api_version", c.c_ulong)()
+    if api_version >> 16 != 2 or (api_version & 0xFFFF) < 6:
+        raise RuntimeError(f"Expected libmpv client API 2.6 or newer 2.x, got {api_version:#x}")
     error_string = bind("error_string", text, status)
     create = bind("create", ptr)
     destroy = bind("terminate_destroy", None, ptr)
@@ -106,13 +104,18 @@ def test(library, path):
             set_property(handle, name.encode(), value.encode())
         request_logs(handle, b"error")
         initialize(handle)
-        if "wasapi" not in read("option-info/ao/choices").split(","):
-            raise RuntimeError("Missing WASAPI output")
-        protocols = {"file", "http", "https", "tls"}
+        if output and output not in read("option-info/ao/choices").split(","):
+            raise RuntimeError(f"Missing {output} output")
+        if version and read("mpv-version") != f"mpv {version}":
+            raise RuntimeError(f"Expected mpv {version}, got {read('mpv-version')}")
+        protocols = {"file", "http", "https", "httpproxy", "tls"}
         if missing := protocols.difference(read("protocol-list").split(",")):
             raise RuntimeError(f"Missing protocols: {missing}")
         codecs = {
             "aac",
+            "aac_latm",
+            "adpcm_ima_qt",
+            "adpcm_g726",
             "alac",
             "flac",
             "mp2",
@@ -122,16 +125,12 @@ def test(library, path):
             "wavpack",
             "wmav2",
         }
-        if missing := codecs.difference(
-            d["codec"] for d in json.loads(read("decoder-list"))
-        ):
+        if missing := codecs.difference(d["codec"] for d in json.loads(read("decoder-list"))):
             raise RuntimeError(f"Missing decoders: {missing}")
 
         observe(handle, 1, b"eof-reached", FLAG)
         result = Node()
-        command(
-            handle, (text * 3)(b"loadfile", str(path).encode(), None), c.byref(result)
-        )
+        command(handle, (text * 3)(b"loadfile", str(path).encode(), None), c.byref(result))
         free_node(c.byref(result))
         wake(handle)
         deadline = time.monotonic() + 15
@@ -139,9 +138,7 @@ def test(library, path):
             event = wait(handle, 0.5).contents
             if event.id == LOG_MESSAGE:
                 message = LogMessage.from_address(event.data)
-                raise RuntimeError(
-                    f"{message.prefix.decode()}: {message.text.decode().strip()}"
-                )
+                raise RuntimeError(f"{message.prefix.decode()}: {message.text.decode().strip()}")
             if event.id in (SHUTDOWN, END_FILE):
                 raise RuntimeError(f"Unexpected mpv event {event.id} during analysis")
             if event.id == PROPERTY_CHANGE:
@@ -155,18 +152,19 @@ def test(library, path):
         loudness = float(read(metadata + "lavfi.r128.I"))
         peak = float(read(metadata + "lavfi.astats.Overall.Peak_level"))
         print(f"{read('mpv-version')} measured {loudness} LUFS and {peak} dBFS")
-        if not (
-            -18.3 < loudness < -17.8 and abs(peak - (20 * math.log10(0.25) - 6)) < 0.01
-        ):
-            raise RuntimeError(
-                "Incorrect loudness or peak for quarter-scale 1 kHz stereo tone at -6 dB"
-            )
+        if not (-18.3 < loudness < -17.8 and abs(peak - (20 * math.log10(0.25) - 6)) < 0.01):
+            raise RuntimeError("Incorrect loudness or peak for quarter-scale 1 kHz stereo tone at -6 dB")
     finally:
         destroy(handle)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("library", type=Path)
+    parser.add_argument("--output")
+    parser.add_argument("--version")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         tone = Path(folder) / "reference.wav"
         write_tone(tone)
-        test(Path(sys.argv[1]), tone)
+        test(args.library, tone, args.output, args.version)

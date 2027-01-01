@@ -3,9 +3,12 @@ set -euo pipefail
 
 rid=${1:-win-x64}
 case $rid in
-    win-x64) arch=x86_64 ;;
-    win-arm64) arch=aarch64 ;;
-    *) echo "Usage: $0 [win-x64|win-arm64]" >&2; exit 2 ;;
+win-x64) arch=x86_64 ;;
+win-arm64) arch=aarch64 ;;
+*)
+    echo "Usage: $0 [win-x64|win-arm64]" >&2
+    exit 2
+    ;;
 esac
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -41,8 +44,8 @@ fetch llvm https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llv
     7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
 fetch ffmpeg https://github.com/FFmpeg/FFmpeg/archive/baa68e68b34e2de912eb7e94342cebd2545f05ed.tar.gz \
     a533cd8e097f2c65e8ebf523ab567817a79ecc9399c5bc5405be0aaf5b79a1f1
-fetch mpv https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz \
-    bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
+read -r version digest <"$script_dir/mpv.lock"
+fetch mpv "https://github.com/mpv-player/mpv/archive/refs/tags/$version.tar.gz" "$digest"
 fetch ass https://github.com/libass/libass/archive/refs/tags/0.17.4.tar.gz \
     c287d180d93dc9c9021872574b618ac49027e84cc90e1289318b1ee68bb42251
 fetch ft https://github.com/freetype/freetype/archive/refs/tags/VER-2-13-3.tar.gz \
@@ -58,84 +61,22 @@ fetch placebo/3rdparty/fast_float https://github.com/fastfloat/fast_float/archiv
 fetch placebo/3rdparty/Vulkan-Headers https://github.com/KhronosGroup/Vulkan-Headers/archive/74d8a6cb930c68ef617b202c3ff3c59d919e086b.tar.gz \
     75967a8288ff16044a86d1af462b96d2e75c435937efb75f2bb4102ab0382f29
 
-patch -d placebo -p1 < "$script_dir/libplacebo.patch"
+patch -d placebo -p1 <"$script_dir/libplacebo.patch"
 
-target=$arch-w64-mingw32
-mkdir -p "$arch"
-cd "$arch"
-prefix=$PWD/install
-export PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig
-flags="-ffunction-sections -fdata-sections -flto=thin"
-
-mkdir -p ff
+mkdir package
+bash "$script_dir/windows.sh" "$arch"
+cp mpv/LICENSE.LGPL package/
+bash "$script_dir/notices.sh" "$root" >package/NOTICE.txt
+output=$script_dir/bin
+mkdir -p "$output/$rid"
 (
-    cd ff
-    ../../ffmpeg/configure --prefix="$prefix" --target-os=mingw32 --arch="$arch" \
-        --enable-cross-compile --cross-prefix="$target-" --cc="$target-clang" --cxx="$target-clang++" \
-        --disable-autodetect --disable-debug --disable-doc \
-        --disable-programs --disable-avdevice --disable-everything \
-        --extra-cflags="$flags" --enable-schannel \
-        --enable-protocol=file,http,https,httpproxy,tcp,tls,pipe,data,crypto \
-        --enable-demuxer=loas,w64,aa,mpegps,mp3,flac,wav,ogg,mov,aac,asf,aiff,ape,wv,tta,matroska,ac3,eac3,dts,caf,dsf,iff,mpc,mpc8,tak,amr,au,hls,mpegts \
-        --enable-decoder='pcm_*,dsd_*,mp3,mp3float,mp2,mp1,flac,alac,aac,aac_latm,opus,vorbis,wmav1,wmav2,wmalossless,wmapro,ape,wavpack,tta,ac3,eac3,dca,mpc7,mpc8,tak,amrnb,amrwb,adpcm_ima_qt,adpcm_g726,adpcm_g726le,sipr,speex,wmavoice,adpcm_ima_wav,adpcm_ms' \
-        --enable-parser=aac,aac_latm,mpegaudio,flac,opus,vorbis,ac3,dca,tak \
-        --enable-filter=anull,aresample,aformat,volume,equalizer,ebur128,astats,pan,atempo,atrim,asetpts
-    make -j10 install
-)
-
-cat >cross.ini <<EOF
-[binaries]
-c = '$target-clang'
-cpp = '$target-clang++'
-ar = '$target-ar'
-strip = '$target-strip'
-windres = '$target-windres'
-pkg-config = 'pkg-config'
-[host_machine]
-system = 'windows'
-cpu_family = '$arch'
-cpu = '$arch'
-endian = 'little'
-[built-in options]
-c_args = ['-Oz','-ffunction-sections','-fdata-sections','-flto=thin']
-cpp_args = ['-Oz','-ffunction-sections','-fdata-sections','-flto=thin']
-c_link_args = ['-static','-Wl,--gc-sections,--icf=all,--no-insert-timestamp','-flto=thin','-lc++']
-cpp_link_args = ['-static','-Wl,--gc-sections,--icf=all,--no-insert-timestamp','-flto=thin']
-EOF
-
-build() {
-    local name=$1
-    shift
-    meson setup "$name" "../$name" --cross-file=cross.ini --prefix="$prefix" \
-        --libdir=lib --default-library=static --buildtype=minsize -Db_ndebug=true \
-        -Dauto_features=disabled --wrap-mode=nodownload "$@"
-    ninja -C "$name" -j6 install
-}
-
-build bidi -Ddocs=false -Dbin=false -Dtests=false
-build ft -Dzlib=none
-build hb -Dtests=disabled -Dutilities=disabled -Dfreetype=enabled
-build ass -Drequire-system-font-provider=false
-build placebo -Ddemos=false -Dcpp_eh=none -Dcpp_rtti=false
-
-meson setup mpv ../mpv --cross-file=cross.ini --prefix=/usr --prefer-static \
-    --buildtype=minsize --strip --wrap-mode=nodownload -Db_ndebug=true -Dauto_features=disabled \
-    -Dgpl=false -Dgl=disabled -Dlua=disabled -Dlibmpv=true -Dcplayer=false -Dwin32-threads=enabled -Dwasapi=enabled -Dbuild-date=false
-DESTDIR="$prefix" ninja -C mpv -j8 install
-dll=$prefix/usr/bin/libmpv-2.dll
-llvm-objdump -p "$dll" | grep 'DLL Name'
-output=$script_dir/bin/$rid
-mkdir -p "$output"
-cp "$dll" "$root/mpv/LICENSE.LGPL" "$output/"
-bash "$script_dir/notices.sh" "$root" > "$output/NOTICE.txt"
-(
-    cd "$output"
-    touch -d "@$SOURCE_DATE_EPOCH" libmpv-2.dll NOTICE.txt LICENSE.LGPL
-    python3 -m zipfile -c "../libmpv-$rid.zip" libmpv-2.dll LICENSE.LGPL NOTICE.txt
+    cd package
+    touch -d "@$SOURCE_DATE_EPOCH" ./*
+    cp ./* "$output/$rid/"
+    python3 -m zipfile -c "$output/libmpv-$rid.zip" ./*
 )
 if [[ $rid == win-x64 ]]; then
-    cp "$script_dir"/{build.sh,notices.sh,libplacebo.patch,requirements.txt,LICENSE,README.md} "$sources/"
+    cp "$script_dir"/{build.sh,windows.sh,mpv.lock,audio.conf,notices.sh,libplacebo.patch,requirements.txt,LICENSE,README.md} "$sources/"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-        -cf "$script_dir/bin/sources.tar" -C "$root" sources
+        -cf "$output/sources.tar" -C "$root" sources
 fi
-stat -c '%n (%s bytes)' "$output/libmpv-2.dll"
